@@ -10,3 +10,4 @@ class BotReply:
     replace_message: bool = False
     document: bytes | None = None
     filename: str = ""
+    callback_only: bool = False

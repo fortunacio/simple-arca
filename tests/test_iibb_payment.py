@@ -6,11 +6,13 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 
 from contador_ai.db import Database
+from contador_ai.external import ExternalContractError
+from contador_ai.telegram import TelegramClient
 from contador_ai.iibb_payment import (
     IibbPaymentBotService,
     IibbPaymentProcessor,
@@ -544,6 +546,37 @@ class IibbPaymentTest(TestCase):
         first = self.request()
         second = self.request()
         self.assertEqual(first["id"], second["id"])
+
+    def test_repeated_network_taps_only_edit_one_message_and_request_one_quote(self):
+        client = TelegramClient("test", self.db, Mock(), frozenset({1001}), iibb_payment_bot=self.bot)
+        updates = [
+            {"update_id": i, "callback_query": {
+                "id": str(i), "data": "iibbpay:network:1002",
+                "message": {"message_id": i, "chat": {"id": 1001}},
+            }} for i in (1, 2)
+        ]
+        with patch.object(client, "request", return_value=updates) as request:
+            self.assertEqual(client.poll_once(timeout=0), 2)
+        self.assertEqual([call.args[0] for call in request.call_args_list], [
+            "getUpdates", "answerCallbackQuery", "editMessageText", "answerCallbackQuery",
+        ])
+        self.assertIn("Ya estoy consultando", request.call_args.args[1]["text"])
+        self.assertTrue(self.processor.process_one())
+        self.assertFalse(self.processor.process_one())
+        self.assertEqual(self.connector.quote_calls, 1)
+        self.assertEqual(self.connector.generation_calls, 0)
+
+    def test_unexpected_quote_retains_diagnostics_outside_telegram(self):
+        row = self.request()
+        error = ExternalContractError(host="www.santafe.gob.ar", stage="siat_quote_action")
+        with patch.object(self.connector, "quote_payment", side_effect=error):
+            self.processor.process_one()
+        self.assertIn("siat_quote_action", self.store.get(row["id"])["last_error"])
+        reply = self.bot.pending_replies()[0][2]
+        self.assertIn("No generé el VEP", reply.text)
+        self.assertNotIn("siat_quote_action", reply.text)
+        self.assertNotIn("UNEXPECTED_RESPONSE", reply.text)
+        self.assertEqual(self.connector.generation_calls, 0)
 
     def test_preserves_siat_expiration_instead_of_payment_preparation_date(self):
         self.connector.quote_result['vep_expires_on'] = '2026-08-20'

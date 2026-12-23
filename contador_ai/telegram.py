@@ -252,8 +252,11 @@ class TelegramClient:
                             reply = self.invoice_bot.handle_callback(data, chat_id)
                         else:
                             raise ValueError("Esa opción no está disponible")
-                        self.answer_callback(callback_id)
-                        self.deliver(chat_id, reply, message_id=message_id)
+                        if reply.callback_only:
+                            self.answer_callback(callback_id, reply.text)
+                        else:
+                            self.answer_callback(callback_id)
+                            self.deliver(chat_id, reply, message_id=message_id)
                     except Exception as exc:
                         LOGGER.exception("Falló una acción del bot")
                         self.answer_callback(callback_id, "No pude completar la acción")

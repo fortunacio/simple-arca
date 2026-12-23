@@ -877,6 +877,9 @@ class IibbPaymentBotService:
         obligation = payload.get("next_obligation")
         if not isinstance(obligation, dict):
             return BotReply("No encontré una cuota pendiente para pagar.", replace_message=True)
+        existing = self.store.active_for_period(chat_id, str(payload["account"]), str(obligation["period"]))
+        if existing is not None and existing["status"] in {"QUOTE_REQUESTED", "QUOTING"}:
+            return BotReply("Ya estoy consultando el importe en Santa Fe.", callback_only=True)
         row = self.store.request_quote(
             chat_id=chat_id,
             represented_cuit=str(identity["represented_cuit"]),
@@ -979,8 +982,13 @@ class IibbPaymentBotService:
                 replace,
             )
         if status == "ERROR":
+            error = str(row["last_error"])
+            if error.startswith(("UNEXPECTED_RESPONSE:", "EXTERNAL_UNAVAILABLE:", "UPSTREAM_ERROR:")):
+                text = "No pude confirmar el importe con Santa Fe. No generé el VEP. Podés volver a intentarlo más tarde."
+            else:
+                text = f"No pude preparar el VEP. {error}"
             return BotReply(
-                f"No pude preparar el VEP: {row['last_error']}",
+                text,
                 ((('Volver a pagos', 'tax:payments'),),),
                 replace,
             )

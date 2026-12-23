@@ -326,6 +326,27 @@ class SiatIibbConnector(SantaFeIibbConnector):
         profile["vepai"] = vepai
         return profile
 
+    def _recalculate(self, client, page: Page, payment_date: date) -> Page:
+        # For overdue installments SIAT asks for a date before it offers the VEP.
+        form = page.form("filter")
+        dates = form.find("select", name="fechaReconfSelected")
+        buttons = form.find("button", name="btnReconfeccionar")
+        if (len(dates) != 1 or "disabled" in dates[0].attrs
+                or len(buttons) != 1 or "disabled" in buttons[0].attrs
+                or not re.fullmatch(r"\s*submitForm\('reconfeccionar',\s*''\);?\s*",
+                                    buttons[0].attrs.get("onclick", ""))
+                or urlsplit(page.action("filter")).path != "/siat/gde/AdministrarLiqReconfeccion.do"):
+            raise contract("recalculate_action")
+        requested = payment_date.strftime("%d/%m/%Y")
+        options = [o for o in dates[0].find("option", value=requested) if "disabled" not in o.attrs]
+        if not options:
+            raise SantaFeIibbError(f"Santa Fe no ofrece el {requested} como fecha de pago.")
+        if len(options) != 1 or options[0].text() != requested:
+            raise contract("recalculate_date")
+        return self._submit(client, page, "filter", {
+            "method": "reconfeccionar", "selectedId": "", "fechaReconfSelected": requested,
+        }, stage="recalculate")
+
     def _prepare(self, client, login, cuit, period, payment_date, account=None):
         current = datetime.now(ARGENTINA_TIMEZONE).date()
         if payment_date < current or payment_date > current + timedelta(days=25):
@@ -340,6 +361,9 @@ class SiatIibbConnector(SantaFeIibbConnector):
         action = next((n.attrs.get("onclick", "") for n in page.root.find("button", name="btnReimp")), "")
         selected = _required(r"submitForm\('reconfeccionar',\s*'([0-9]+)'\)", action, "reprint_action")
         page = self._submit(client, page, "filter", {"method": "reconfeccionar", "selectedId": selected, "listIdDeudaSelected": debt["selection"]}, stage="quote_selection")
+        needs_recalculation = bool(page.root.find("select", name="fechaReconfSelected"))
+        if needs_recalculation:
+            page = self._recalculate(client, page, payment_date)
         if not any("submitForm('generarVep'" in n.attrs.get("onclick", "") for n in page.root.find("a")):
             raise contract("quote_action")
         page = self._submit(client, page, "filter", {"method": "generarVep", "selectedId": ""}, stage="quote")
@@ -356,6 +380,8 @@ class SiatIibbConnector(SantaFeIibbConnector):
                 or Decimal(principal) != Decimal(debt["amount"])
                 or any(not Decimal(v).is_finite() or Decimal(v) < 0 for v in (principal, interest, total))):
             raise contract("quote_total")
+        if needs_recalculation and expires != payment_date:
+            raise contract("recalculate_date")
         if payment_date > expires:
             raise SantaFeIibbError("La fecha solicitada supera la fecha de pago calculada por SIAT")
         quote = {"period": period, "due_date": debt["due_date"], "payment_date": payment_date.isoformat(),

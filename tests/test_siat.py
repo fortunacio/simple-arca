@@ -57,6 +57,15 @@ REPRINT = """<form id="filter" action="/siat/gde/AdministrarLiqReconfeccion.do">
 <input name="isSubmittedForm" value="true"><input name="method" value="">
 <a onclick="submitForm('generarVep','');">Generar VEP</a></form>"""
 
+RECALCULATE = f"""<form id="filter" method="post" action="/siat/gde/AdministrarLiqReconfeccion.do">
+<input type="hidden" name="isSubmittedForm" value="true"><input name="selectedId" value="42">
+<select name="fechaReconfSelected">
+<option value="{DUE:%d/%m/%Y}" selected>{DUE:%d/%m/%Y}</option>
+<option value="{CURRENT:%d/%m/%Y}">{CURRENT:%d/%m/%Y}</option>
+</select>
+<button type="button" name="btnReconfeccionar" onclick="submitForm('reconfeccionar', '');">Reconfeccionar</button>
+</form>"""
+
 
 def expected_quote():
     return {'period': PERIOD, 'payment_date': CURRENT.isoformat(), 'due_date': DUE.isoformat(),
@@ -268,7 +277,7 @@ class SiatTest(TestCase):
             with self.assertRaises(ExternalContractError):
                 official_url('https://www.santafe.gob.ar/siat/',url)
 
-    def connector(self, quote=None, pdf=None):
+    def connector(self, quote=None, pdf=None, *, selection=REPRINT, recalculated=REPRINT, account=None):
         calls=[]
         def handler(request):
             calls.append(request)
@@ -282,13 +291,20 @@ class SiatTest(TestCase):
             if '/seleccionarcuenta/' in path:
                 return httpx.Response(200,text=f"<script>irAEstadoCuenta('{ACCOUNT}', '15');</script>")
             if path.endswith('AdministrarLiqDeuda.do'):
-                if request.method=='GET': return httpx.Response(200,text=account_html())
+                if request.method=='GET': return httpx.Response(200,text=account or account_html())
                 values=parse_qs(request.content.decode())
                 self.assertEqual(values['method'],['reconfeccionar'])
                 self.assertEqual(values['listIdDeudaSelected'],['1-1'])
-                return httpx.Response(200,text=REPRINT)
+                return httpx.Response(200,text=selection)
             if path.endswith('AdministrarLiqReconfeccion.do'):
-                self.assertEqual(parse_qs(request.content.decode())['method'],['generarVep'])
+                values = parse_qs(request.content.decode(), keep_blank_values=True)
+                if values['method'] == ['reconfeccionar']:
+                    self.assertEqual(values['fechaReconfSelected'], [CURRENT.strftime('%d/%m/%Y')])
+                    self.assertEqual(values['selectedId'], [''])
+                    self.assertEqual(values['isSubmittedForm'], ['true'])
+                    return httpx.Response(200, text=recalculated)
+                self.assertEqual(values['method'], ['generarVep'])
+                self.assertNotIn('fechaReconfSelected', values)
                 return httpx.Response(200,text=quote or quote_html())
             self.fail(f'Unexpected request: {path}')
         connector=SiatIibbConnector(None)
@@ -301,6 +317,48 @@ class SiatTest(TestCase):
         result=connector.quote_payment(1,CUIT,period=PERIOD,payment_date=CURRENT)
         self.assertEqual(result['total'],'42882.00')
         self.assertEqual(result['vep_expires_on'],DUE.isoformat())
+        self.assertFalse(any('/e-vep-siat/' in r.url.path for r in calls))
+
+    def test_overdue_quote_recalculates_for_requested_date_and_rechecks_before_emission(self):
+        due = CURRENT - timedelta(days=5)
+        account = account_html().replace(debt_row(PREVIOUS, paid=True), '').replace(
+            debt_row(PERIOD), debt_row(PREVIOUS).replace(f'{DUE:%d/%m/%Y}', f'{due:%d/%m/%Y}'))
+        quote = quote_html(periodoFiscal=PREVIOUS.replace('-', ''), importe_int='123.45',
+                           importeTotal='43005.45', fechaExpiracion=CURRENT.isoformat())
+        connector, calls = self.connector(quote, selection=RECALCULATE, account=account)
+        result = connector.quote_payment(1, CUIT, period=PREVIOUS, payment_date=CURRENT)
+        self.assertEqual(result, dict(expected_quote(), period=PREVIOUS, due_date=due.isoformat(),
+                                      interest='123.45', total='43005.45', vep_expires_on=CURRENT.isoformat()))
+        with self.assertRaises(IibbQuoteChanged) as changed:
+            connector.generate_vep(1, CUIT, account=ACCOUNT, period=PREVIOUS, payment_date=CURRENT,
+                                   network_id='1002', expected_quote=dict(result, interest='0.00', total='42882.00'))
+        self.assertEqual(changed.exception.quote, result)
+        self.assertEqual(sum(b'fechaReconfSelected=' in r.content for r in calls), 2)
+        self.assertFalse(any('/e-vep-siat/' in r.url.path for r in calls))
+
+    def test_recalculation_never_substitutes_another_date_or_an_unknown_action(self):
+        for html, error in [
+            (RECALCULATE.replace(f'value="{CURRENT:%d/%m/%Y}"', 'value=""'), SantaFeIibbError),
+            (RECALCULATE.replace(f'>{CURRENT:%d/%m/%Y}<', '>Otra fecha<'), ExternalContractError),
+            (RECALCULATE.replace("'reconfeccionar'", "'otraAccion'"), ExternalContractError),
+            (RECALCULATE.replace('/siat/gde/AdministrarLiqReconfeccion.do', '/e-vep-siat/index.php'), ExternalContractError),
+        ]:
+            connector, calls = self.connector(selection=html)
+            with self.subTest(error=error), self.assertRaises(error):
+                connector.quote_payment(1, CUIT, period=PERIOD, payment_date=CURRENT)
+            self.assertTrue(calls[-1].url.path.endswith('AdministrarLiqDeuda.do'))
+
+    def test_recalculation_requires_the_vep_action_without_looping(self):
+        connector, calls = self.connector(selection=RECALCULATE, recalculated=RECALCULATE)
+        with self.assertRaisesRegex(ExternalContractError, 'siat_quote_action'):
+            connector.quote_payment(1, CUIT, period=PERIOD, payment_date=CURRENT)
+        self.assertEqual(sum(b'fechaReconfSelected=' in r.content for r in calls), 1)
+        self.assertFalse(any('/e-vep-siat/' in r.url.path for r in calls))
+
+    def test_recalculation_does_not_accept_a_quote_for_a_later_date(self):
+        connector, calls = self.connector(selection=RECALCULATE)
+        with self.assertRaisesRegex(ExternalContractError, 'siat_recalculate_date'):
+            connector.quote_payment(1, CUIT, period=PERIOD, payment_date=CURRENT)
         self.assertFalse(any('/e-vep-siat/' in r.url.path for r in calls))
 
     def test_paid_period_cannot_be_quoted(self):

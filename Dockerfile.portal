@@ -11,10 +11,10 @@ WORKDIR /app
 COPY requirements.txt requirements.portal.txt ./
 RUN mkdir -p /ms-playwright \
     && pip install --no-cache-dir --requirement requirements.portal.txt \
-    && python -m playwright install --with-deps chromium \
     && apt-get update \
     && apt-get install --yes --no-install-recommends \
         fluxbox novnc websockify x11vnc xvfb \
+    && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 appuser \
     && mkdir -p /data /portal-state /tmp/.X11-unix \

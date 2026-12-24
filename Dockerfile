@@ -21,6 +21,7 @@ COPY --chown=appuser:appuser --chmod=0555 scripts/container_entrypoint.sh /usr/l
 
 USER appuser
 VOLUME ["/data"]
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
     CMD ["python", "-m", "contador_ai", "--healthcheck"]

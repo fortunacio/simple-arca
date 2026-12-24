@@ -1,4 +1,6 @@
 cryptography>=45.0,<47
+fido2==2.3.0
+waitress==3.0.2
 httpx>=0.28,<1
 reportlab>=4.2,<5
 pypdf>=6.18.0,<7

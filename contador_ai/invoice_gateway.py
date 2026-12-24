@@ -197,7 +197,7 @@ class InvoiceGateway:
             raise ValueError("No pude validar en WSFE una actividad vigente del emisor")
         return identity, issuer, activity, ticket, draft
 
-    def issue(self, chat_id: int, draft_id: str) -> int:
+    def issue(self, chat_id: int, draft_id: str, *, require_same_receiver: bool = False) -> int:
         draft = self.store.get_draft(chat_id, draft_id)
         if draft is None:
             raise ValueError("El borrador no existe")
@@ -208,7 +208,14 @@ class InvoiceGateway:
         if self.store.known_duplicate(draft):
             raise ValueError("Ya existe una factura para ese cliente, período e importe")
 
+        reviewed = draft
         identity, issuer, activity, ticket, draft = self._preflight(chat_id, draft)
+        if require_same_receiver and any(
+            draft[k] != reviewed[k]
+            for k in ("receiver_cuit", "receiver_name", "receiver_iva_condition_id", "receiver_address")
+        ):
+            self.store.update_draft(chat_id, draft_id, manual_duplicate_confirmed=0)
+            raise ValueError("Cambió el receptor. Revisá los datos antes de emitir.")
         represented_cuit = identity["represented_cuit"]
         number = self.wsfe.last_authorized(
             ticket, represented_cuit, self.point_of_sale, FACTURA_C

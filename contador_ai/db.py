@@ -15,6 +15,33 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS passkeys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL REFERENCES users(chat_id),
+    rp_id TEXT NOT NULL,
+    credential_id BLOB UNIQUE NOT NULL,
+    credential BLOB NOT NULL,
+    user_handle BLOB UNIQUE NOT NULL,
+    counter INTEGER NOT NULL,
+    added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_by_chat ON passkeys(chat_id);
+
+-- Una sola autorización pendiente por chat, incluso entre dispositivos.
+CREATE TABLE IF NOT EXISTS passkey_flows (
+    chat_id INTEGER PRIMARY KEY REFERENCES users(chat_id),
+    token_hash TEXT UNIQUE NOT NULL,
+    origin TEXT NOT NULL,
+    stage TEXT NOT NULL CHECK(stage IN ('PRIVATE','REGISTER','VERIFY','APPROVED')),
+    purpose TEXT NOT NULL,
+    binding TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    challenge BLOB NOT NULL,
+    user_handle BLOB,
+    expires INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS connections (
     chat_id INTEGER NOT NULL,
     provider TEXT NOT NULL,

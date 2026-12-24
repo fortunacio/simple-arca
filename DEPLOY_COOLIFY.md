@@ -1,20 +1,113 @@
-# Despliegue en Coolify sobre Tailscale
+# Deploy de Simple ARCA en Winston con Coolify
 
 ## Resultado esperado
 
 Coolify construye y mantiene dos servicios desde [compose.yaml](compose.yaml):
 
-- `bot`, sin puertos publicados;
+- `bot`, con la Mini App detrás del proxy HTTPS de Coolify, sin publicar puertos en el host.
 - `portal-worker`, con los puertos de host `8091` y `6080` ligados únicamente a la
   IP de Tailscale de `winston`. Dentro del contenedor, el formulario conserva `8090`.
 
-No agregar dominios públicos a ninguno de los dos servicios. El formulario de CUIT y
-clave fiscal se abre mediante una URL HTTP del tailnet. Tailscale aporta el túnel
-cifrado entre el dispositivo y la VPS.
+La Mini App y su pantalla de confirmación WebAuthn comparten el dominio público.
+La autorización de altas y recuperaciones, el formulario de clave fiscal y noVNC
+quedan en el tailnet. La clave fiscal se envía directamente a `portal-worker`.
+
+## Activar la Mini App en la instalación existente
+
+1. Usar la aplicación existente de Simple ARCA y `compose.yaml`. Conservar los
+   secretos, los volúmenes `tax_data` y `portal_state` y una sola réplica del bot.
+   Tomar un backup consistente de SQLite antes del deploy. El arranque agrega
+   `passkeys` y `passkey_flows` a la base existente de forma idempotente.
+2. En las variables de producción, configurar `MINIAPP_URL=https://arca.fortu.beer`
+   en runtime. Mantener los IDs privados positivos en `BOT_ALLOWED_CHAT_IDS`.
+   Revisar por separado `INVOICE_EMISSION_CHAT_IDS` e `IIBB_PAYMENT_CHAT_IDS`.
+   Mantener `ARCA_ENROLLMENT_ENABLED=true`, `ARCA_ENROLLMENT_ALLOW_TAILSCALE_HTTP=true`,
+   `TAILSCALE_BIND_IP=100.75.19.73`, `ARCA_ENROLLMENT_HOST_PORT=8091` y
+   `ARCA_ENROLLMENT_BASE_URL=http://winston.mandrill-piano.ts.net:8091`.
+   El mismo origen privado debe llegar a los dos contenedores.
+3. En **Domains** del servicio **bot**, poner `https://arca.fortu.beer:8080`.
+   [Coolify usa el sufijo del dominio para elegir el puerto interno](https://coolify.io/docs/applications/build-packs/docker-compose).
+   El acceso público usa HTTPS en 443. Verificar DNS hacia el proxy de Winston y
+   TLS válido. Dejar **Domains** de **portal-worker** vacío. Mantener desactivado
+   **Connect to Predefined Network**.
+4. Hacer deploy de ambos servicios. El bot registra **Abrir app** en cada chat
+   autorizado al arrancar. No requiere cambiar BotFather. Esperar ambos servicios
+   en `healthy` y comprobar que el bot no reporte errores de menú ni de polling.
+5. Validar sin emitir comprobantes ni enviar pagos. Desde fuera de Tailscale,
+   `curl -fsS https://arca.fortu.beer/health` debe devolver `{"ok": true}`.
+   Abrir la raíz en un navegador común debe mostrar **Acceso privado** sin datos
+   fiscales. Un POST sin firma debe responder 401 con este control:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' https://arca.fortu.beer/api \
+     -H 'Origin: https://arca.fortu.beer' -H 'Content-Type: application/json' \
+     -d '{"action":"state"}'
+   ```
+
+6. En el chat autorizado, entrar por **Abrir app**. Revisar Inicio, Pagos, una
+   factura existente, Categoría y Cuenta. Si hay una cuota pendiente, probar
+   **Consultar importe de hoy** y cancelar la cotización sin tocar **Generar VEP**.
+   Revisar que el formulario privado siga usando el nombre de Tailscale.
+
+El backend [valida los datos firmados por Telegram](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)
+en cada solicitud a `/api`. Después de 30 minutos hay que cerrar y volver a abrir la app.
+No registrar encabezados de autorización ni cuerpos en el proxy. Evitar reglas
+de caché, redirecciones de dominio o desafíos de navegador en esta ruta.
+
+### Si el dominio devuelve HTTP 530 con el código 1033
+
+Antes del deploy, verificar que Winston esté online en Tailscale y que el
+[túnel de Cloudflare tenga un conector activo](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/).
+Si el túnel está activo, revisar que el DNS de `arca.fortu.beer` apunte a ese
+túnel y que el destino sea el proxy de Coolify. Mantener el portal privado fuera
+del túnel. Después del deploy, repetir el control de `/health` por HTTPS y el
+control de acceso a `/api` antes de registrar la primera passkey.
+
+## Alta y recuperación de passkeys
+
+El bot usa Waitress detrás del proxy y `fido2` de Yubico para verificar WebAuthn.
+El RP ID es `arca.fortu.beer`. No hace falta una API key ni una cuenta en Yubico.
+El portal privado sigue en el listener de Tailscale ya instalado en Winston, sin
+agregar un dominio, un sidecar ni puertos nuevos. Limitar el acceso a Winston por
+TCP 8091 en las ACL de Tailscale a los dispositivos o usuarios de confianza.
+
+1. Con Tailscale conectado, entrar desde el chat autorizado en **Abrir app →
+   Cuenta → Seguridad → Activar passkey**. Abrir el enlace privado en el dispositivo
+   donde se va a registrar. El enlace dura cinco minutos.
+2. Comprobar que el ID parcial coincida y tocar **Autorizar en este navegador**.
+   El portal entrega un permiso de un solo uso válido por tres minutos. No copiar
+   ni reenviar los enlaces. Si devuelve 403, comprobar la IP de origen de la
+   conexión y el host. El worker exige una IP real de `100.64.0.0/10` y rechaza
+   proxies. Evitar NAT que oculte la IP del cliente.
+3. Seguir a **Continuar con el registro**. En `https://arca.fortu.beer/passkey`,
+   tocar **Crear passkey** y luego **Verificar y activar** con la misma clave.
+   Usar un navegador con WebAuthn, por ejemplo Safari en el iPhone. El sistema
+   puede pedir Face ID, huella o código del dispositivo. Volver a Telegram y tocar
+   **Ya registré mi passkey**. Verificar que figure el alta después de reabrir la app.
+4. Desconectar Tailscale. Comprobar que las consultas sigan disponibles, que el
+   enlace privado sea inaccesible y que **Agregar otra passkey** solicite
+   verificación. Se puede cancelar ahí sin emitir nada. En el dominio público
+   abrir `/passkey` sin permiso debe mostrar un enlace inválido, sin datos.
+5. Para recuperar el acceso, usar **Perdí el acceso a mis passkeys** con Telegram
+   autorizado y Tailscale. Repetir el registro. Se reemplazan todas las claves
+   anteriores únicamente cuando se verifica la nueva, en la misma transacción.
+   No usar recuperación como prueba de deploy.
+
+Los desafíos para emitir, generar VEP, desconectar la cuenta y administrar
+passkeys duran 60 segundos desde que se inicia la autorización. Abrir el navegador
+y volver a la Mini App antes del vencimiento. Se admite una autorización pendiente
+por chat. Iniciar otra invalida la anterior. Sin passkeys siguen disponibles las
+consultas y la preparación de borradores. No se emite desde el navegador externo.
+La única excepción para reemplazar claves perdidas es la recuperación privada.
+
+Conservar el mismo hostname. Un cambio de RP ID requiere registrar nuevas claves.
+Una passkey sincronizada puede estar en más de un dispositivo. Eliminarla en
+Simple ARCA revoca ese registro para todos ellos. Restaurar un backup antiguo
+puede restaurar claves revocadas. Revisar las claves antes de reabrir el acceso.
 
 ## Requisitos previos
 
-- Tailscale activo en la VPS y en el dispositivo que abrirá el enlace.
+- Tailscale activo en la VPS y en el dispositivo al abrir el formulario privado o noVNC.
 - Una IP de la VPS dentro de `100.64.0.0/10` o su nombre completo `*.ts.net`.
 - Repositorio accesible desde Coolify.
 - Certificado y clave de producción de ARCA que formen el mismo par.
@@ -36,8 +129,8 @@ Inspección de sólo lectura realizada el 06/08/2026:
 - Tailscale Serve y Funnel: sin configuración;
 - capacidad disponible: 424 GB de disco y 12 GB de memoria al momento del control.
 
-La publicación `IP:host:contenedor` está soportada por Compose en Coolify. No asignar
-dominios a ninguno de los dos servicios ni activar `Connect to Predefined Network`.
+La publicación `IP:host:contenedor` está soportada por Compose en Coolify para
+los puertos privados de `portal-worker`.
 
 ## Compose en Coolify
 
@@ -109,6 +202,7 @@ de Telegram.
 | Variable | Valor esperado |
 |---|---|
 | `BOT_ALLOWED_CHAT_IDS` | Chat personal autorizado |
+| `MINIAPP_URL` | `https://arca.fortu.beer` |
 | `INVOICE_EMISSION_CHAT_IDS` | Chat autorizado para emitir |
 | `IIBB_PAYMENT_CHAT_IDS` | Chat autorizado para generar VEP provinciales |
 | `CCMA_CHAT_IDS` | Chat que sincroniza portales |
@@ -188,7 +282,7 @@ facturas, CUIT ni importes personales.
 
 No se precargan credenciales, sesiones, snapshots tributarios, mensajes, pagos, VEP,
 borradores ni auditoría del Mac. Las consultas oficiales vuelven a obtener el estado
-actual; `/conectar CUIT` entrega el formulario para guardar nuevamente la clave fiscal
+actual. Al verificar el CUIT, la Mini App ofrece el enlace para guardar nuevamente la clave fiscal
 en el volumen `portal_state`.
 
 ### Importación inicial del historial
@@ -212,7 +306,7 @@ rechaza el mes en curso o meses futuros y valida períodos, duplicados, importes
 negativos y precisión de centavos; repetirla actualiza los mismos meses y nunca los
 suma dos veces.
 
-Después de `/conectar CUIT`, colocar temporalmente el JSON dentro del volumen
+Después de verificar el CUIT, colocar temporalmente el JSON dentro del volumen
 `tax_data` como `/data/monthly-billing-history.json` y ejecutar desde la terminal del
 servicio `bot`:
 
@@ -221,8 +315,8 @@ python -m contador_ai --chat-id CHAT_ID \
   --import-monthly-billing /data/monthly-billing-history.json
 ```
 
-Debe responder `Meses importados: N`. Borrar luego ese JSON temporal y ejecutar
-`/categoria`; la fuente de verdad queda en SQLite. Las facturas que emita el bot se
+Debe responder `Meses importados: N`. Borrar luego ese JSON temporal y abrir
+**Categoría**. La fuente de verdad queda en SQLite. Las facturas que emita el bot se
 incorporan solas y los totales mensuales importados prevalecen para su mismo mes, por
 lo que no hay doble conteo.
 
@@ -242,7 +336,7 @@ No abrir esos puertos en la interfaz pública, no usar Tailscale Funnel y no asi
 un dominio de Coolify. El contenedor escucha en `0.0.0.0`, pero Docker sólo publica en
 la IP indicada por `TAILSCALE_BIND_IP`.
 
-La URL que llega por Telegram contiene un token aleatorio de un solo uso, no la clave.
+La URL que entrega la Mini App contiene un token aleatorio de un solo uso.
 El CUIT y la clave fiscal se envían desde el navegador directamente al worker a través
 del tailnet.
 
@@ -296,20 +390,18 @@ El Compose de producción ya no pasa la variable de archivo; el override local e
 4. Elegir el repositorio y la rama que contengan esta versión, usando únicamente
    `compose.yaml`.
 5. Cargar las variables de la plantilla y marcar los cuatro secretos.
-6. Confirmar que no se agregó ningún dominio y que `Connect to Predefined Network`
-   permanezca desactivado.
+6. Configurar el dominio únicamente en `bot` como se indica arriba.
 7. Desplegar ambos servicios.
 8. Esperar que `bot` y `portal-worker` estén `healthy`.
-9. En una instalación nueva, ejecutar `/conectar CUIT`. El bot debe verificar
-   el CUIT automáticamente y mostrar `Completar conexión` en la misma respuesta.
-10. Abrir ese botón mediante Tailscale y confirmar que el alta termine en “Acceso
+9. En una instalación nueva, tocar **Abrir app**, ingresar el CUIT y tocar **Verificar CUIT**.
+10. Abrir el formulario privado mediante Tailscale y confirmar que el alta termine en “Acceso
     guardado”. El worker debe actualizar las fuentes inmediatamente y Telegram debe
     avisar que la cuenta quedó lista.
 11. Si se necesita la proyección histórica, realizar la importación mensual privada
     explicada arriba.
-12. Ejecutar `/resumen`, `/categoria` y `/facturas`; verificar Monotributo, Ingresos
+12. Revisar **Inicio**, **Categoría** y **Facturas**. Verificar Monotributo, Ingresos
     Brutos y que la proyección indique el número esperado de meses cubiertos.
-13. Abrir `Pagos y vencimientos` y comprobar que el botón de pago sólo aparece en el
+13. Abrir **Pagos** y comprobar que el botón de generación sólo aparece en el
     chat autorizado. No confirmar la generación durante una prueba de despliegue.
 
 Una instalación nueva no copia automáticamente la base SQLite ni las credenciales
@@ -327,7 +419,7 @@ Desde el repositorio, antes de desplegar:
 ```
 
 En la VPS, el healthcheck interno del portal consulta `http://127.0.0.1:8090/health`.
-El bot valida que la base SQLite pueda abrirse. Los endpoints de salud no contienen
+El bot valida SQLite y, con la Mini App activa, `http://127.0.0.1:8080/health`. Los endpoints de salud no contienen
 datos personales ni secretos.
 
 Si un build se cancela mientras Playwright descarga Chromium, esperar a que Coolify
@@ -337,6 +429,13 @@ cuando no queda ningún build activo y `docker buildx inspect default --bootstra
 informa `running`, un redeploy limpio puede reutilizar la caché y continuar.
 
 ## Actualización y rollback
+
+Si ya existen passkeys, el bot detiene el arranque sin `MINIAPP_URL` para evitar
+que el menú anterior permita emitir sin verificación. Conservar el origen y
+volver a una versión compatible con passkeys. Si todavía no hay una versión
+compatible, detener el bot y quitar el dominio hasta corregir el problema.
+No restaurar una imagen con emisión por comandos mientras se exige verificación.
+Conservar ambos volúmenes y la clave de cifrado.
 
 Una actualización normal reconstruye las imágenes y conserva ambos volúmenes. Antes
 de una versión con cambios de esquema, tomar backup. Para volver atrás, desplegar la

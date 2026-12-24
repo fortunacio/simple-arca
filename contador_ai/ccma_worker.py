@@ -702,6 +702,7 @@ def main() -> None:
             ),
             database,
             connector,
+            enrollment_url=os.environ.get("ARCA_ENROLLMENT_BASE_URL", ""),
             on_verified=lambda chat_id: sync_initial_portal_sources(
                 chat_id,
                 database,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import ipaddress
 import logging
 import re
 import threading
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Callable
 from .ccma import CcmaCredentialsRejected, CcmaError, CcmaSessionRequired
 from .db import Database
 from .external import ExternalContractError, ExternalUnavailable
+from .passkey_enrollment import PURPOSES, TAILNET, private_origin, request_private
 
 if TYPE_CHECKING:
     from .ccma_worker import CcmaBrowserConnector
@@ -20,6 +22,7 @@ if TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 TOKEN_PATTERN = re.compile(r"^/arca/setup/([A-Za-z0-9_-]{32,128})$")
+KEY_PATH = re.compile(r"^/passkeys/([A-Za-z0-9_-]{43})$")
 PASSWORD_TOGGLE_JS = """const password = document.querySelector('#password');
 const toggle = document.querySelector('#toggle-password');
 const form = document.querySelector('#arca-form');
@@ -80,10 +83,12 @@ class ArcaEnrollmentServer(ThreadingHTTPServer):
         db: Database,
         connector: CcmaBrowserConnector,
         on_verified: Callable[[int], None] | None = None,
+        enrollment_url: str = "",
     ):
         self.db = db
         self.connector = connector
         self.on_verified = on_verified
+        self.private_origin = private_origin(enrollment_url)
         super().__init__(address, ArcaEnrollmentHandler)
 
     def start(self) -> threading.Thread:
@@ -126,7 +131,8 @@ class ArcaEnrollmentHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store, max-age=0")
         self.send_header("Pragma", "no-cache")
-        self.send_header("Referrer-Policy", "no-referrer")
+        # El formulario de autorización exige Origin y nunca envía el token como Referer.
+        self.send_header("Referrer-Policy", "origin" if KEY_PATH.fullmatch(self.path) else "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header(
@@ -145,7 +151,34 @@ class ArcaEnrollmentHandler(BaseHTTPRequestHandler):
         match = TOKEN_PATTERN.fullmatch(path)
         return match.group(1) if match else None
 
+    def _passkey(self, token, *, approve=False):
+        origin = self.server.private_origin
+        # No confiar en encabezados del proxy. Exigir la IP real del dispositivo.
+        if (not origin or ipaddress.ip_address(self.client_address[0]) not in TAILNET
+                or self.headers.get_all("Host") != [urllib.parse.urlsplit(origin).netloc]
+                or any(k in self.headers for k in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))
+                or (approve and self.headers.get_all("Origin") != [origin])):
+            return self._send(403, _page("Acceso privado", "<p>Conectate a Tailscale.</p>"))
+        try:
+            result = request_private(self.server.db, token, approve=approve)
+        except PermissionError:
+            return self._send(410, _page("Enlace vencido", "<p>Pedí otro desde Cuenta → Seguridad.</p>"))
+        if approve:
+            return self._send(200, _page("Acceso privado verificado", f"""
+<p>Tenés tres minutos para crear tu passkey en el sitio de Simple ARCA con este navegador.</p>
+<a href="{html.escape(result, quote=True)}" rel="noreferrer">Continuar con el registro</a>
+<small>Este enlace permite registrar tu passkey. No lo compartas.</small>"""))
+        warning = ("Al terminar se van a revocar todas las passkeys anteriores."
+                   if result["purpose"] == "recover" else "Vas a poder autorizar operaciones fiscales.")
+        return self._send(200, _page(PURPOSES[result["purpose"]], f"""
+<p>Cuenta de Telegram terminada en <strong>{str(result['chat_id'])[-4:]}</strong>.</p>
+<p>{warning} Seguí solo si iniciaste este trámite en tu Mini App.</p>
+<form method="post"><button type="submit">Autorizar en este navegador</button></form>
+<small>Si recibiste este enlace de otra persona, cerrá la página.</small>"""))
+
     def do_GET(self) -> None:
+        if match := KEY_PATH.fullmatch(self.path):
+            return self._passkey(match.group(1))
         path = urllib.parse.urlsplit(self.path).path
         if path == "/health":
             self._send(200, b"ok", "text/plain; charset=utf-8")
@@ -184,6 +217,8 @@ Verificando tus datos con ARCA. Puede tardar hasta dos minutos; no cierres esta 
         self._send(200, _page("Configurar acceso de ARCA", content))
 
     def do_POST(self) -> None:
+        if match := KEY_PATH.fullmatch(self.path):
+            return self._passkey(match.group(1), approve=True)
         token = self._token()
         try:
             length = int(self.headers.get("Content-Length", "0"))

@@ -1,0 +1,158 @@
+
+#arca{--t:light-dark(#10182d,#f0f3ff);--sub:light-dark(#59647c,#a7b4cc);--bg:light-dark(#f2f4fa,#101827);--p:light-dark(#fff,#1c2739);--line:light-dark(#e3e7f0,#303c50);--brand:light-dark(#5140cd,#b1a6ff);--fill:light-dark(#5641d8,#6d58e5);--on:light-dark(#fff,#fff);--soft:light-dark(#eeebff,#342f5a);--good:light-dark(#00745a,#6ee3ba);--mint:light-dark(#def7ee,#143e37);--warn:light-dark(#a34b0b,#ffc58e);--peach:light-dark(#ffefdc,#493322);--blueink:light-dark(#186597,#89cfff);--sky:light-dark(#e1f3ff,#173750);--neg:light-dark(#ae303f,#ff99a3);--pink:light-dark(#ffe9e9,#492334);--round:19px;--gap:14px;--hero-a:light-dark(#3934aa,#373494);--hero-b:light-dark(#7052ea,#6749d6);font:14px/1.38 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--t);container-type:inline-size;letter-spacing:-.1px}
+#arca *{box-sizing:border-box}
+#arca .phone{max-width:520px;margin-inline:auto}
+#arca .phone{background:var(--bg);border:1px solid var(--line);box-shadow:0 12px 32px #11174214,0 3px 6px #11174209;isolation:isolate;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+#arca button,#arca input,#arca textarea{font:inherit;letter-spacing:inherit;color:inherit}
+#arca button{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:0;border:none;background:none;padding:0;transition:filter .14s,transform .14s;touch-action:manipulation}
+#arca button:hover:not(:disabled){filter:brightness(.95)}
+#arca button:active:not(:disabled){transform:scale(.98)}
+#arca button:disabled{opacity:.5}
+#arca :focus-visible{outline:3px solid var(--blueink);outline-offset:-2px}
+#arca button svg,#arca .ic svg{flex:none;width:20px;height:20px;stroke-width:1.9}
+#arca .hdr{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:4px 16px;background:var(--p);border-bottom:1px solid var(--line);text-align:center}
+#arca .hdr button{justify-self:start;color:var(--brand);gap:2px;font-weight:500}
+#arca .hdr button:last-child{justify-self:end;width:44px;margin-right:-8px}
+#arca .hdr b{display:block;font-size:15px}
+#arca .hdr small{display:block;font-size:11px;color:var(--sub)}
+#arca .view{padding:18px 16px;display:flex;flex-direction:column;gap:var(--gap);flex:1;min-width:0;overflow-wrap:anywhere}
+#arca h1,#arca h2,#arca h3,#arca p{margin:0;color:inherit;font-family:inherit;line-height:1.25}
+#arca h1{font-size:25px;font-weight:720;letter-spacing:-.9px}
+#arca h2{font-size:17px;font-weight:660;letter-spacing:-.45px}
+#arca h3{font-weight:630;font-size:15px}
+#arca p{line-height:1.45}
+#arca .sub{color:var(--sub);font-size:12.5px;font-weight:420;line-height:1.4;display:block;margin-top:3px}
+#arca .stack{display:grid;gap:10px;min-width:0}
+#arca .row,#arca .head{display:flex;align-items:center;gap:10px;min-width:0}
+#arca .head{justify-content:space-between}
+#arca .grow{flex:1;min-width:0}
+#arca .align{text-align:right}
+#arca .tag,#arca .ic,#arca .bubble{display:inline-flex;align-items:center;justify-content:center;flex:none;gap:4px;color:var(--brand);background:var(--soft)}
+#arca .tag{padding:5px 9px;border-radius:24px;font-size:11.5px;font-weight:620;line-height:1.3;max-width:100%}
+#arca .tag svg{height:14px;width:14px}
+#arca .ic{width:39px;height:39px;border-radius:13px}
+#arca .good{color:var(--good);background:var(--mint)}
+#arca .warn{color:var(--warn);background:var(--peach)}
+#arca .blue{color:var(--blueink);background:var(--sky)}
+#arca .bad{color:var(--neg);background:var(--pink)}
+#arca .dim{color:var(--sub);background:var(--bg)}
+#arca .big,#arca .amount,#arca .pair b,#arca .barvalue{font-variant-numeric:tabular-nums}
+#arca .big{font-weight:720;letter-spacing:-1px;line-height:1.18;font-size:27px}
+#arca .amount{display:block;font-size:clamp(28px,8.9cqi,35px);font-weight:710;line-height:1.15;letter-spacing:-1.2px}
+#arca .amount small{font-size:.61em;letter-spacing:-.4px;vertical-align:top;display:inline-block;padding-top:.18em}
+#arca .hero{position:relative;isolation:isolate;text-align:left;overflow:hidden;background:linear-gradient(117deg,var(--hero-a),var(--hero-b));border-radius:calc(var(--round) + 2px);box-shadow:0 6px 14px #4734bf1e;color:var(--on);padding:18px;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+#arca .hero .eyebrow{font-size:12px;font-weight:560;display:flex;align-items:center;gap:5px;color:#faf9ff}
+#arca .eyebrow svg{width:15px;height:15px}
+#arca .hero h2{margin-top:5px;font-size:15px;font-weight:540;opacity:.95;max-width:72%}
+#arca .hero .big{max-width:70%}
+#arca .hero .meta{font-size:12px;color:#e6e2ff;max-width:71%}
+#arca .hero button{background:var(--on);color:#3d2bb3;padding:0 15px;font-size:14px;font-weight:670;border-radius:13px;margin-top:7px;min-height:42px}
+#arca .hero .art{position:absolute;right:-5px;top:0;width:39%;height:100%;z-index:-1}
+#arca .hero .art svg{width:100%;height:100%}
+#arca .hero.paid{background:linear-gradient(125deg,#07534e,#108075)}
+#arca .hero.paid button{color:#07534e}
+#arca .hero.paid .meta{color:#e1fffa}
+#arca .group{background:var(--p);border-radius:var(--round);overflow:hidden}
+#arca .sheet{background:var(--p);border-radius:var(--round);padding:16px}
+#arca .sheet .sheet{background:var(--bg)}
+#arca .item{display:flex;gap:11px;align-items:center;text-align:left;justify-content:flex-start;width:100%;padding:13px 14px;background:var(--p);min-height:58px}
+#arca .item+.item,#arca .pair+.pair,#arca details+details{border-top:1px solid var(--line)}
+#arca .item b{font-weight:610;font-size:14.5px;letter-spacing:-.25px;line-height:1.26;display:block}
+#arca .item .side{font-size:13px;font-weight:620;text-align:right;max-width:43%;font-variant-numeric:tabular-nums}
+#arca .item .sub{font-size:12px}
+#arca .item>svg:last-child{color:var(--sub);opacity:.7;width:16px;height:16px}
+#arca .item.sel{background:var(--soft);color:var(--brand)}
+#arca .item.sel>svg{color:var(--brand)}
+#arca .pair{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding-block:10px;line-height:1.4;font-size:13.5px}
+#arca .pair:first-child{padding-top:0}
+#arca .pair:last-child{padding-bottom:0}
+#arca .pair span{color:var(--sub)}
+#arca .pair b{text-align:right;font-weight:600;max-width:63%}
+#arca .pair.total{font-size:16px}
+#arca .pair.total span{color:var(--t);font-weight:560}
+#arca .pair.total b{font-size:20px;letter-spacing:-.6px}
+#arca .action{background:var(--fill);color:var(--on);border-radius:14px;width:100%;min-height:48px;padding:11px 13px;font-weight:630;line-height:1.25;font-size:15px}
+#arca .second{color:var(--brand);background:var(--soft)}
+#arca .danger{color:var(--neg);background:var(--pink)}
+#arca .link{color:var(--brand);font-size:13px;min-height:35px;font-weight:600}
+#arca .quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#arca .quick button{background:var(--p);border-radius:16px;padding:12px 3px 10px;flex-direction:column;gap:6px;font-size:12px;font-weight:570;line-height:1.2;text-align:center;min-width:0}
+#arca .quick .ic{position:relative;border-radius:50%;width:37px;height:37px}
+#arca .quick .ic em,#arca .dot{background:var(--fill);color:var(--on);position:absolute;top:-3px;right:-4px;width:17px;height:17px;display:grid;place-items:center;border-radius:20px;font-size:10px;font-style:normal;font-weight:650}
+#arca .alertbtn{border-radius:50%;width:44px;height:44px;background:var(--p);position:relative}
+#arca .dot{width:9px;height:9px;right:10px;top:8px}
+#arca .nav{background:var(--p);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:7px 5px 8px}
+#arca .nav button{display:flex;flex-direction:column;gap:3px;color:var(--sub);font-size:11.5px;line-height:1.3;letter-spacing:-.2px;min-height:47px}
+#arca .nav svg{width:21px;height:21px}
+#arca .nav [aria-current]{color:var(--brand);font-weight:650}
+#arca .nav [aria-current] svg{stroke-width:2.45}
+#arca .notice{display:flex;gap:10px;align-items:flex-start;padding:13px 14px;border-radius:15px;font-size:13px;line-height:1.45}
+#arca .notice>svg{flex:none;margin-top:1px;width:18px;height:18px}
+#arca .notice b{display:block;margin-bottom:2px}
+#arca .note{font-size:12.5px;line-height:1.45;color:var(--sub)}
+#arca .center{text-align:center}
+#arca .bubble{width:58px;height:58px;border-radius:21px;margin:4px auto 8px}
+#arca .bubble svg{width:28px;height:28px}
+#arca .bars{display:flex;align-items:end;gap:5px;height:100px;margin-top:12px}
+#arca .bars button{align-self:stretch;flex:1;display:flex;flex-direction:column;justify-content:end;gap:6px;color:var(--sub);font-size:10.5px}
+#arca .bars i{display:block;width:80%;background:color-mix(in srgb,var(--brand) 27%,var(--p));border-radius:5px 5px 2px 2px}
+#arca .bars button[aria-pressed=true] i{background:var(--fill)}
+#arca .bars button[aria-pressed=true]{color:var(--brand);font-weight:650}
+#arca .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#arca .duo>*{min-width:0}
+#arca .field{display:grid;gap:6px;color:var(--sub);font-size:12.5px;font-weight:550;min-width:0}
+#arca input:not([type=checkbox]),#arca textarea{padding:11px 10px;width:100%;min-width:0;max-width:100%;font-size:15px;font-weight:460;min-height:44px;border:1px solid var(--line);border-radius:11px;background:var(--bg);color:var(--t);resize:vertical}
+#arca .ack{display:flex;align-items:center;gap:11px;padding:12px;font-size:13px;line-height:1.45;background:var(--p);border-radius:13px}
+#arca input[type=checkbox]{width:19px;height:19px;accent-color:var(--fill);flex:none}
+#arca details{padding-block:11px;font-size:13px}
+#arca summary{font-weight:600;padding:5px 0}
+#arca details p{color:var(--sub);padding-top:5px}
+#arca .doc{border:1px solid var(--line);background:var(--p);border-radius:9px;box-shadow:0 4px 8px #12143108;padding:18px;display:grid;gap:16px}
+#arca .fine{font-size:11.5px;color:var(--sub)}
+#arca .thumb{display:flex;align-items:flex-end;gap:3px;height:28px}
+#arca .thumb i{width:5px;border-radius:3px 3px 1px 1px;background:var(--brand)}
+#arca .bubble.spin svg{animation:arcaSpin 1.25s linear infinite}
+@keyframes arcaSpin{to{transform:rotate(360deg)}}
+@container (max-width:370px){
+#arca .view{padding:14px 10px}
+
+#arca .sheet,#arca .hero{padding:13px}
+#arca .hero .art{width:34%}
+#arca .quick button,#arca .nav button{font-size:10.5px}
+#arca .item{gap:7px;padding:12px 10px}
+#arca .item b{font-size:13.5px}
+#arca .item .ic{width:32px;height:34px;border-radius:10px}
+#arca .head{gap:6px}
+#arca .duo.dates{grid-template-columns:1fr}
+#arca .tag{padding:5px 7px}
+}
+@media (prefers-reduced-motion:reduce){#arca *{animation:none;transition:none}}
+html,body{padding:0;margin:0;background:light-dark(#f2f4fa,#101827)}
+#arca [hidden]{display:none}
+#arca .hdr,#arca .nav{position:sticky;z-index:4}
+#arca .hdr{top:0;padding-top:calc(4px + env(safe-area-inset-top))}
+#arca .nav{bottom:0;padding-bottom:calc(8px + max(env(safe-area-inset-bottom),var(--tg-content-safe-area-inset-bottom,0px)))}
+#arca button,#arca summary{cursor:pointer}
+#arca button:disabled{cursor:default}
+#arca input:not([type=checkbox]),#arca textarea{font-size:16px}
+#arca input[type=date]{appearance:none}
+#arca #notice{position:sticky;top:54px;z-index:3;padding:12px 16px;background:var(--pink);color:var(--neg)}
+#arca .hero .amount{max-width:74%;font-size:clamp(23px,7.9cqi,34px)}
+#arca .link,#arca summary{min-height:44px}
+#arca .big{overflow-wrap:anywhere}
+#arca .bars{gap:0}
+#arca .bars button{font-size:11px}
+#arca .bars button[aria-pressed=true]{text-decoration:underline;text-underline-offset:3px}
+#arca .compact{display:flex;gap:5px;align-items:center}
+#arca .compact button{min-width:44px}
+#arca .doc iframe{width:100%;height:55vh;border:0}
+#arca a.action{display:flex;align-items:center;justify-content:center;text-decoration:none}
+#arca .view p{white-space:pre-line}
+#arca .action svg{flex-shrink:0}
+#arca .hero .eyebrow{max-width:80%}
+#arca .nav button:disabled{opacity:1}
+#arca .nav button:disabled svg{opacity:.6}
+#arca .sheet .big{font-size:clamp(21px,6.4cqi,27px)}
+#arca .action[aria-busy=true]::before{content:'';width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:arcaSpin .8s linear infinite}
+@media(prefers-reduced-motion:reduce){#arca .action[aria-busy=true]::before{animation:none}}
+

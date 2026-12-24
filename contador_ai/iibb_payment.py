@@ -261,7 +261,7 @@ class IibbPaymentStore:
                 self._event(connection, row["id"], row["chat_id"], "EXPIRED")
         return len(rows)
 
-    def request_generation(self, row_id: str, chat_id: int):
+    def request_generation(self, row_id: str, chat_id: int, *, version: int | None = None):
         with self.db.connect() as connection:
             cursor = connection.execute(
                 """
@@ -269,8 +269,11 @@ class IibbPaymentStore:
                 SET status = 'GENERATION_REQUESTED', last_error = NULL,
                     notification_pending = 0, updated_at = CURRENT_TIMESTAMP
                 WHERE id = ? AND chat_id = ? AND status = 'QUOTED'
+                  AND (? IS NULL OR ? = (
+                      SELECT MAX(id) FROM iibb_payment_events WHERE draft_id = ?
+                  ))
                 """,
-                (row_id, chat_id),
+                (row_id, chat_id, version, version, row_id),
             )
             if cursor.rowcount:
                 self._event(connection, row_id, chat_id, "GENERATION_REQUESTED")

@@ -3,13 +3,20 @@
 Bot personal de Telegram para consultar obligaciones tributarias de ARCA y Santa Fe,
 recibir avisos útiles y emitir Facturas C mediante la API oficial WSFEv1.
 
-El menú de Telegram se adapta a cada chat. Antes de conectar una cuenta muestra
-`/resumen`, `/estado`, `/conectar` y `/ayuda`; después agrega únicamente las consultas,
-comprobantes y acciones que están configuradas y autorizadas para ese chat.
+En Winston, **Abrir app** abre la Mini App de Telegram. Inicio, Pagos, Facturas,
+Categoría y Cuenta concentran las consultas y las acciones. El chat recibe avisos
+y comprobantes. Los comandos anteriores sirven como accesos a las pantallas.
 
-`/ayuda` documenta todos los comandos aceptados, agrupados por tarea, e indica por qué
-una función todavía no está disponible. Los alias compatibles y los comandos
-contextuales siguen funcionando, pero no ocupan espacio en el menú rápido.
+Con `MINIAPP_URL=https://arca.fortu.beer` el bot sirve la interfaz en el puerto
+interno 8080. Para acceder a los datos se necesita una sesión de Telegram firmada
+de un usuario incluido en `BOT_ALLOWED_CHAT_IDS`. La emisión de facturas y la
+generación de VEP conservan sus permisos independientes y requieren una passkey.
+El modo por comandos con `MINIAPP_URL` vacía solo está disponible en instalaciones
+sin passkeys registradas.
+
+En **Cuenta → Seguridad** se administran las passkeys. El alta y la recuperación
+requieren Tailscale. Para el uso diario, la verificación se realiza en el navegador
+con el desbloqueo del dispositivo. Ver el [procedimiento de alta y recuperación](DEPLOY_COOLIFY.md#alta-y-recuperación-de-passkeys).
 
 ## Qué consulta
 
@@ -100,9 +107,8 @@ La importación mensual y su formato están documentados en
 
 La conexión tiene dos mecanismos internos, pero el usuario completa un solo flujo:
 
-- `/conectar CUIT` verifica automáticamente la identidad mediante el certificado ya
-  autorizado en ARCA. Si todavía falta el acceso web, la misma respuesta incluye el
-  botón `Completar conexión`.
+- **Verificar CUIT** valida la identidad mediante el certificado autorizado en ARCA.
+  Si todavía falta el acceso web, la Mini App ofrece **Abrir formulario privado**.
 - El formulario guarda una única clave fiscal cifrada para consultar tanto Monotributo
   como Ingresos Brutos. Al terminar, ambos servicios se actualizan y Telegram confirma
   que la cuenta quedó lista.
@@ -110,10 +116,9 @@ La conexión tiene dos mecanismos internos, pero el usuario completa un solo flu
 El enlace es de un solo uso y dura diez minutos. El
 formulario manda el CUIT y la clave directamente a `portal-worker`; esos datos no
 pasan por Telegram. La clave se valida contra ARCA y sólo se conserva cifrada.
-`/configurar_arca` queda disponible para reemplazar una clave que haya cambiado o haya
-sido rechazada cuando el alta web está configurada.
+En **Cuenta** se puede actualizar el acceso cuando cambia la clave o ARCA la rechaza.
 
-`/desconectar` deja de consultar y mostrar la cuenta inmediatamente. Las facturas
+**Desconectar cuenta** deja de consultar y mostrar la cuenta inmediatamente. Las facturas
 emitidas y la clave cifrada se conservan para permitir una reconexión sin repetir toda
 la configuración, pero no quedan accesibles mientras el CUIT está desvinculado.
 

@@ -1,6 +1,36 @@
 # Bot tributario por Telegram
 
-## Interfaz vigente
+## Mini App
+
+Con `MINIAPP_URL` configurada, el botón **Abrir app** abre la Mini App en el chat
+privado. El chat recibe los avisos con acceso a la pantalla correspondiente y
+los PDF. Los comandos viejos abren la sección relacionada. Los botones de
+mensajes anteriores no ejecutan operaciones fiscales.
+
+| Sección | Funciones |
+|---|---|
+| Inicio | Resumen, próxima obligación, avisos y accesos rápidos |
+| Pagos | Agenda, Monotributo, Santa Fe, cotización, confirmación de VEP, historial y PDF |
+| Facturas | Clientes, borradores, control de duplicados, emisión de Factura C y reenvío de originales |
+| Categoría | Facturación mensual, cobertura del historial y proyección |
+| Cuenta | Seguridad y passkeys, acceso privado a ARCA, estado de las fuentes, bandeja, recordatorios y desconexión |
+
+Las consultas, los PDF, las cotizaciones y los borradores usan la sesión de
+Telegram. Emitir, generar un VEP, desvincular la cuenta y agregar o revocar
+passkeys requieren una autorización de un solo uso, válida por 60 segundos.
+En **Cuenta → Seguridad** se puede registrar la primera clave o recuperar el
+acceso con Tailscale. Para agregar otra se necesita además una clave vigente.
+La última clave se reemplaza por recuperación.
+
+La consulta del importe de Santa Fe y la emisión del VEP son acciones distintas.
+Si cambia el importe se requiere una nueva confirmación. Si la emisión queda sin
+confirmar, la app indica que hay que revisar el estado antes de continuar.
+Emitir una factura requiere revisar el receptor y confirmar el control de duplicados.
+Pedir el PDF de nuevo recupera el comprobante ya emitido.
+
+Ver [configuración de Winston y rollback](DEPLOY_COOLIFY.md).
+
+## Modo de comandos con MINIAPP_URL vacía
 
 El menú rápido se configura por chat y muestra únicamente funciones utilizables. Un
 chat desconectado ve `/resumen`, `/estado`, `/conectar` y `/ayuda`. Una cuenta conectada

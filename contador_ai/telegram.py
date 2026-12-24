@@ -34,11 +34,13 @@ class TelegramClient:
         notification_monitor: TaxNotificationMonitor | None = None,
         monitor_interval_seconds: int = 300,
         command_catalog: CommandCatalog | None = None,
+        miniapp_url: str = "",
     ):
         self.base_url = f"https://api.telegram.org/bot{token}"
         self.db = db
         self.service = service
         self.allowed_chat_ids = allowed_chat_ids
+        self.miniapp_url = miniapp_url
         self.invoice_bot = invoice_bot
         self.iibb_payment_bot = iibb_payment_bot
         self.notification_monitor = notification_monitor
@@ -97,6 +99,21 @@ class TelegramClient:
         self.request("sendMessage", payload)
 
     def _set_chat_commands(self, chat_id: int) -> None:
+        menu_key = f"miniapp_menu:{chat_id}"
+        if self.miniapp_url:
+            self.request("setChatMenuButton", {
+                "chat_id": chat_id,
+                "menu_button": json.dumps({"type": "web_app", "text": "Abrir app",
+                                           "web_app": {"url": self.miniapp_url + "/"}}),
+            })
+            self.db.set_bot_state(menu_key, "enabled")
+            self.request("deleteMyCommands", {"scope": json.dumps({"type": "chat", "chat_id": chat_id})})
+            return
+        if self.db.get_bot_state(menu_key):
+            self.request("setChatMenuButton", {
+                "chat_id": chat_id, "menu_button": json.dumps({"type": "commands"}),
+            })
+            self.db.set_bot_state(menu_key, "")
         self.request(
             "setMyCommands",
             {
@@ -139,6 +156,14 @@ class TelegramClient:
             LOGGER.exception("No pude eliminar el menú privado global anterior")
         for chat_id in self.allowed_chat_ids:
             self._refresh_commands_safely(chat_id)
+
+    def app_notice(self, chat_id: int, text: str, view: str = "home", label: str = "Abrir app") -> None:
+        button = {"text": label, "web_app": {"url": self.miniapp_url + "/?view=" + view}}
+        self.request("sendMessage", {
+            "chat_id": chat_id, "disable_web_page_preview": True,
+            "text": text.replace("/resumen", "la app").replace("/estado", "Estado de las fuentes"),
+            "reply_markup": json.dumps({"inline_keyboard": [[button]]}),
+        })
 
     def edit_message(self, chat_id: int, message_id: int, text: str, keyboard=()) -> None:
         payload = {
@@ -238,6 +263,10 @@ class TelegramClient:
                 data = callback.get("data")
                 if not isinstance(chat_id, int) or chat_id not in self.allowed_chat_ids:
                     continue
+                if self.miniapp_url:
+                    self.answer_callback(callback_id, "Abrí la app para continuar.")
+                    handled += 1
+                    continue
                 if isinstance(message_id, int) and isinstance(data, str):
                     try:
                         if data.startswith("tax:"):
@@ -268,6 +297,19 @@ class TelegramClient:
             chat_id = (message.get("chat") or {}).get("id")
             text = message.get("text")
             if not isinstance(chat_id, int) or chat_id not in self.allowed_chat_ids:
+                continue
+            if self.miniapp_url:
+                # Los atajos viejos sólo abren una pantalla, sin efectos fiscales.
+                if isinstance(text, str) and text.startswith("/"):
+                    cmd = text.split()[0].split("@")[0].lower()
+                    view = {"/estado": "sources", "/vencimientos": "agenda", "/monotributo": "mono",
+                            "/deuda_arca": "mono", "/iibb": "iibb", "/pagos_arca": "history",
+                            "/categoria": "stats", "/facturacion": "billing", "/bandeja": "inbox",
+                            "/facturas": "bills", "/nueva_factura": "choose", "/nuevo_cliente": "client",
+                            "/configurar_arca": "access", "/desconectar": "me", "/ayuda": "help",
+                            "/help": "help", "/cancelar": "bills"}.get(cmd, "home")
+                    self.app_notice(chat_id, "Abrí Simple ARCA para consultar tus impuestos y facturas.", view)
+                    handled += 1
                 continue
             if not text:
                 self.send_message(chat_id, "Por ahora sólo entiendo comandos de texto. Usá /ayuda.")
@@ -323,7 +365,20 @@ class TelegramClient:
                 batch = self.notification_monitor.check_chat(chat_id)
                 if batch is None:
                     continue
-                self.send_message(chat_id, batch.text)
+                if self.miniapp_url:
+                    keys = {d.event_key.split(":")[0] for d in batch.deliveries}
+                    view, label = {
+                        "dfe": ("inbox", "Ver bandeja"), "category": ("stats", "Ver categoría"),
+                        "portal-access": ("access", "Completar acceso"), "due": ("agenda", "Ver vencimientos"),
+                        "seti": ("history", "Ver pagos"), "confirmed": ("history", "Ver pagos"),
+                        "health": ("sources", "Ver estado"), "debt": ("payments", "Ver pagos"),
+                        "residual-interest": ("mono", "Ver Monotributo"),
+                        "partial-posting": ("mono", "Ver Monotributo"),
+                        "pending": ("mono", "Ver Monotributo"), "review": ("mono", "Ver Monotributo"),
+                    }.get(next(iter(keys)) if len(keys) == 1 else "", ("events", "Ver avisos"))
+                    self.app_notice(chat_id, batch.text, view, label)
+                else:
+                    self.send_message(chat_id, batch.text)
                 self.notification_monitor.mark_sent(chat_id, batch)
                 sent += 1
             except Exception:
@@ -335,8 +390,30 @@ class TelegramClient:
             return 0
         sent = 0
         for chat_id, row_id, reply, version in self.iibb_payment_bot.pending_replies():
+            if chat_id not in self.allowed_chat_ids:
+                continue
             try:
-                self.deliver(chat_id, reply)
+                if self.miniapp_url:
+                    row = self.iibb_payment_bot.store.get(row_id, chat_id)
+                    identity = self.db.get_tax_identity(chat_id)
+                    if (not row or not identity or identity["status"] != "VERIFIED"
+                            or row["represented_cuit"] != identity["represented_cuit"]):
+                        continue
+                    notice = {
+                        "GENERATED": "El VEP de Ingresos Brutos está listo. Falta confirmar el pago.",
+                        "EXPIRED": "El VEP venció. Revisá si ya figura el pago.",
+                        "PAID": "Pago de Ingresos Brutos confirmado.",
+                        "UNKNOWN": "Estoy verificando la emisión en ARCA. No repitas la operación.",
+                        "ERROR": "No pude consultar el importe en Santa Fe. No se generó el VEP.",
+                    }.get(row["status"])
+                    if row["status"] == "QUOTED" and row["last_error"]:
+                        notice = "No pude completar la generación. Revisá el VEP."
+                    if notice:
+                        self.app_notice(chat_id, notice, "iibb", "Ver Ingresos Brutos")
+                    if reply.document is not None and row["status"] == "GENERATED":
+                        self.send_document(chat_id, reply.document, reply.filename)
+                else:
+                    self.deliver(chat_id, reply)
                 self.iibb_payment_bot.store.mark_notified(row_id, version)
                 sent += 1
             except Exception:
@@ -372,11 +449,10 @@ class TelegramClient:
                     ]
                     lines.extend(f"• {render_health_brief(health)}" for health in problems)
                     message = "\n".join(lines)
-                self.send_message(
-                    chat_id,
-                    message,
-                    ((("Ver resumen", "tax:summary"),),),
-                )
+                if self.miniapp_url:
+                    self.app_notice(chat_id, message, "sources" if problems else "home")
+                else:
+                    self.send_message(chat_id, message, ((("Ver resumen", "tax:summary"),),))
                 self.db.mark_portal_access_notified(
                     chat_id, datetime.now(timezone.utc).isoformat()
                 )

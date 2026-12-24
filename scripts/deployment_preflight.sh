@@ -75,6 +75,20 @@ for name, service in services.items():
             errors.append(f"{name}: puerto publicado fuera de loopback/Tailscale: {host}")
 
 bot_environment = services.get("bot", {}).get("environment") or {}
+for label, data in (("producción", production), ("winston", winston)):
+    bot = data["services"]["bot"]
+    if bot.get("ports") or bot.get("network_mode") == "host":
+        errors.append(f"{label}: la Mini App debe usar sólo el proxy de Coolify")
+    if "MINIAPP_URL" in data["services"]["portal-worker"].get("environment", {}):
+        errors.append(f"{label}: no publicar el portal de clave fiscal")
+if winston["services"]["bot"]["environment"].get("MINIAPP_URL") != "https://arca.fortu.beer":
+    errors.append("winston: revisar el origen HTTPS de la Mini App")
+for name in ("bot", "portal-worker"):
+    env = winston["services"][name]["environment"]
+    if env.get("ARCA_ENROLLMENT_BASE_URL") != "http://winston.mandrill-piano.ts.net:8091":
+        errors.append(f"winston/{name}: revisar el origen privado de alta de passkeys")
+if winston["services"]["portal-worker"]["environment"].get("ARCA_ENROLLMENT_ENABLED") != "true":
+    errors.append("winston: se necesita el portal privado para registrar y recuperar passkeys")
 portal_environment = services.get("portal-worker", {}).get("environment") or {}
 try:
     monitor_check = int(bot_environment["AUTOMATIC_MONITOR_CHECK_SECONDS"])
@@ -170,6 +184,43 @@ PY
 docker compose --env-file /dev/null -f compose.yaml build bot portal-worker
 docker compose --env-file /dev/null -f compose.yaml run --rm --no-deps bot \
     python -c "from pathlib import Path; p=Path('/data/.write-test'); p.write_text('ok'); p.unlink()"
+docker compose --env-file /dev/null -f compose.yaml run -T --rm --no-deps \
+    -e MINIAPP_URL=https://arca.fortu.beer -e TAX_MONITOR_DB=/tmp/miniapp-check.db bot python - <<'PY'
+import os
+import subprocess
+import sys
+from http.client import HTTPConnection
+
+from contador_ai.main import build_database
+from contador_ai.miniapp import webauthn
+from contador_ai.miniapp.server import FILES, PORT, start_server, stop_server
+from contador_ai.service import TaxMonitorService
+from contador_ai.telegram import TelegramClient
+
+db = build_database()
+origin = os.environ["MINIAPP_URL"]
+client = TelegramClient("fixture", db, TaxMonitorService(db), frozenset({1}), miniapp_url=origin)
+server = start_server(client, "fixture")
+try:
+    subprocess.run([sys.executable, "-m", "contador_ai", "--healthcheck"], check=True)
+    for path in FILES:
+        conn = HTTPConnection("127.0.0.1", PORT, timeout=3)
+        conn.request("GET", path)
+        response = conn.getresponse()
+        assert response.status == 200 and response.read(), path
+        conn.close()
+    conn = HTTPConnection("127.0.0.1", PORT, timeout=3)
+    conn.request("POST", "/api", '{"action":"state"}', {"Origin": origin, "Content-Type": "application/json"})
+    assert conn.getresponse().status == 401
+    conn.close()
+    conn = HTTPConnection("127.0.0.1", PORT, timeout=3)
+    conn.request("POST", "/passkey", '{"action":"options"}', {"Origin": origin, "Content-Type": "application/json"})
+    assert conn.getresponse().status == 403
+    conn.close()
+    print("Mini App, servidor y control de acceso a passkeys: OK")
+finally:
+    stop_server(server)
+PY
 docker compose --env-file /dev/null -f compose.yaml run --rm --no-deps portal-worker \
     python -c "from pathlib import Path; p=Path('/portal-state/.write-test'); p.write_text('ok'); p.unlink()"
 

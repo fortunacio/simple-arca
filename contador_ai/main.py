@@ -31,6 +31,7 @@ from .monotributo import ArcaCategoryLimitsProvider
 from .notifications import TaxNotificationMonitor
 from .service import TaxMonitorService
 from .telegram import TelegramClient
+from .miniapp.server import PORT, origin_for, start_server, stop_server
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -308,6 +309,11 @@ def main() -> None:
         print(f"Base inicializada en {db.path}")
         return
     if args.healthcheck:
+        if origin_for(os.environ.get("MINIAPP_URL", "")):
+            import urllib.request
+            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=3) as response:
+                if not json.load(response).get("ok"):
+                    raise SystemExit("Mini App sin respuesta")
         print("ok")
         return
     if args.import_monthly_billing:
@@ -402,6 +408,13 @@ def main() -> None:
         ),
     )
     service.command_catalog = command_catalog
+    miniapp_url = origin_for(os.environ.get("MINIAPP_URL", ""))
+    if not miniapp_url:
+        with db.connect() as con:
+            if con.execute("SELECT 1 FROM passkeys LIMIT 1").fetchone():
+                raise SystemExit("Hay passkeys activas. Configurá MINIAPP_URL para evitar el modo sin verificación.")
+    if miniapp_url and any(chat <= 0 for chat in allowed_chat_ids):
+        raise SystemExit("La Mini App requiere IDs de chats privados de Telegram.")
     client = TelegramClient(
         token,
         db,
@@ -430,9 +443,15 @@ def main() -> None:
             os.environ.get("AUTOMATIC_MONITOR_CHECK_SECONDS", "300")
         ),
         command_catalog=command_catalog,
+        miniapp_url=miniapp_url,
     )
     if args.poll_once:
         handled = client.poll_once(timeout=1)
         print(f"Mensajes procesados: {handled}")
         return
-    client.run()
+    server = start_server(client, token) if miniapp_url else None
+    try:
+        client.run()
+    finally:
+        if server:
+            stop_server(server)

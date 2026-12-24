@@ -77,6 +77,8 @@ for name, service in services.items():
 bot_environment = services.get("bot", {}).get("environment") or {}
 for label, data in (("producción", production), ("winston", winston)):
     bot = data["services"]["bot"]
+    if bot.get("expose") != ["8080"]:
+        errors.append(f"{label}: declarar 8080 en expose de bot para que Coolify lo detecte")
     if bot.get("ports") or bot.get("network_mode") == "host":
         errors.append(f"{label}: la Mini App debe usar sólo el proxy de Coolify")
     if "MINIAPP_URL" in data["services"]["portal-worker"].get("environment", {}):
@@ -187,6 +189,7 @@ docker compose --env-file /dev/null -f compose.yaml run --rm --no-deps bot \
 docker compose --env-file /dev/null -f compose.yaml run -T --rm --no-deps \
     -e MINIAPP_URL=https://arca.fortu.beer -e TAX_MONITOR_DB=/tmp/miniapp-check.db bot python - <<'PY'
 import os
+import socket
 import subprocess
 import sys
 from http.client import HTTPConnection
@@ -203,6 +206,12 @@ client = TelegramClient("fixture", db, TaxMonitorService(db), frozenset({1}), mi
 server = start_server(client, "fixture")
 try:
     subprocess.run([sys.executable, "-m", "contador_ai", "--healthcheck"], check=True)
+    # El proxy entra por la interfaz de Docker. El healthcheck local usa loopback.
+    conn = HTTPConnection(socket.gethostname(), 8080, timeout=3)
+    conn.request("GET", "/health")
+    response = conn.getresponse()
+    assert response.status == 200 and response.read(), "bot no responde en la red interna por 8080"
+    conn.close()
     for path in FILES:
         conn = HTTPConnection("127.0.0.1", PORT, timeout=3)
         conn.request("GET", path)

@@ -25,12 +25,20 @@ quedan en el tailnet. La clave fiscal se envía directamente a `portal-worker`.
    `TAILSCALE_BIND_IP=100.75.19.73`, `ARCA_ENROLLMENT_HOST_PORT=8091` y
    `ARCA_ENROLLMENT_BASE_URL=http://winston.mandrill-piano.ts.net:8091`.
    El mismo origen privado debe llegar a los dos contenedores.
-3. En **Domains** del servicio **bot**, poner `https://arca.fortu.beer:8080`.
-   [Coolify usa el sufijo del dominio para elegir el puerto interno](https://coolify.io/docs/applications/build-packs/docker-compose).
+3. En **Domains → Add domain**, elegir **Service** `bot`, **Protocol** `https`,
+   **Domain** `arca.fortu.beer`, **Port** `8080` y **Path** vacío. Si se usa un
+   solo campo, ingresar `https://arca.fortu.beer:8080`.
+   [Coolify usa ese puerto para llegar al contenedor](https://coolify.io/docs/knowledge-base/domains).
+   El servicio `bot` declara `8080` en `expose` sin publicarlo en el host.
+   Si Coolify aún tiene el Compose anterior y avisa **Unrecognized internal port**,
+   se puede confirmar **Use This Port Anyway** para `bot` en `8080` con la imagen
+   que incluye la Mini App. Mantener `MINIAPP_URL` sin puerto.
    El acceso público usa HTTPS en 443. Verificar DNS hacia el proxy de Winston y
    TLS válido. Dejar **Domains** de **portal-worker** vacío. Mantener desactivado
    **Connect to Predefined Network**.
-4. Hacer deploy de ambos servicios. El bot registra **Abrir app** en cada chat
+4. Guardar el dominio y hacer redeploy tras configurar la variable de producción.
+   Si `MINIAPP_URL` está vacía, el bot puede estar `healthy` en modo comandos
+   sin escuchar en `8080`. El bot registra **Abrir app** en cada chat
    autorizado al arrancar. No requiere cambiar BotFather. Esperar ambos servicios
    en `healthy` y comprobar que el bot no reporte errores de menú ni de polling.
 5. Validar sin emitir comprobantes ni enviar pagos. Desde fuera de Tailscale,

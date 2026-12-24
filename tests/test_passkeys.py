@@ -1,11 +1,13 @@
 import ipaddress
+import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from urllib.parse import urlsplit
 import unittest
 from unittest.mock import patch
 
-from contador_ai.enrollment import ArcaEnrollmentServer
+from contador_ai.enrollment import ArcaEnrollmentServer, _portal_gateway
 from contador_ai.miniapp.api import MiniApp, UserError
 from contador_ai.passkey_enrollment import private_origin, request_private
 from tests import test_miniapp
@@ -13,6 +15,13 @@ from tests.passkey_fixture import Authenticator
 
 
 ORIGIN = test_miniapp.ORIGIN
+PRIVATE_PORT = {
+    "ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY": "true",
+    "TAILSCALE_BIND_IP": "100.75.19.73",
+    "ARCA_ENROLLMENT_HOST_PORT": "8091",
+}
+GATEWAY = ipaddress.IPv4Address("10.0.9.1")
+ROUTE = f"eth0 00000000 {int(GATEWAY).to_bytes(4, sys.byteorder).hex()} 0003 0 0 0 00000000\n"
 
 
 class PasskeyTest(unittest.TestCase):
@@ -126,6 +135,81 @@ class PasskeyTest(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIn((ORIGIN + "/passkey#").encode(), body)
             self.assertEqual(submit()[0], 410)
+
+    def test_docker_gateway_requires_explicit_private_mapping_and_unique_route(self):
+        origin = self.app.client.service.arca_enrollment_base_url
+        with (patch.dict(os.environ, PRIVATE_PORT, clear=True),
+              patch("contador_ai.enrollment.Path.is_file", return_value=True) as docker,
+              patch("contador_ai.enrollment.Path.read_text", return_value="header\n" + ROUTE) as routes):
+            with patch.dict(os.environ, {}, clear=True):
+                self.assertIsNone(_portal_gateway(origin))
+            self.assertEqual(_portal_gateway(origin), GATEWAY)
+            self.assertEqual(_portal_gateway("http://100.75.19.73:8091"), GATEWAY)
+            for invalid in ("", "http://100.75.19.74:8091", "http://public.example:8091",
+                            "https://test.example.ts.net:8091", "http://test.example.ts.net:80"):
+                self.assertIsNone(_portal_gateway(invalid))
+            for key, value in (("ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY", "false"),
+                               ("TAILSCALE_BIND_IP", "127.0.0.1"), ("TAILSCALE_BIND_IP", "0.0.0.0"),
+                               ("TAILSCALE_BIND_IP", "10.0.9.1"), ("ARCA_ENROLLMENT_HOST_PORT", "")):
+                with self.subTest(key=key, value=value), patch.dict(os.environ, {key: value}):
+                    self.assertIsNone(_portal_gateway(origin))
+            docker.return_value = False
+            self.assertIsNone(_portal_gateway(origin))
+            docker.return_value = True
+            for table in ("", "malformed", ROUTE * 2, ROUTE.replace("0003", "0001"),
+                          "eth0 00000000 08080808 0003 0 0 0 00000000"):
+                routes.return_value = "header\n" + table
+                self.assertIsNone(_portal_gateway(origin))
+            routes.side_effect = PermissionError
+            self.assertIsNone(_portal_gateway(origin))
+
+    def test_private_listener_accepts_only_exact_gateway_and_preserves_approval_checks(self):
+        origin = self.app.client.service.arca_enrollment_base_url
+        with (patch.dict(os.environ, PRIVATE_PORT),
+              patch("contador_ai.enrollment.Path.is_file", return_value=True),
+              patch("contador_ai.enrollment.Path.read_text", return_value="header\n" + ROUTE)):
+            server = ArcaEnrollmentServer(("127.0.0.1", 0), self.db, None, enrollment_url=origin)
+        server.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        path = urlsplit(self.call("enroll")["private_url"]).path
+
+        def request(method, peer=str(GATEWAY), **override):
+            # Simular la dirección TCP vista por el worker, sin usar headers de proxy.
+            def accept():
+                sock, (_, port) = server.socket.accept()
+                return sock, (peer, port)
+
+            headers = {"Host": urlsplit(origin).netloc}
+            if method == "POST":
+                headers["Origin"] = origin
+            with patch.object(server, "get_request", accept):
+                conn = HTTPConnection(*server.server_address, timeout=3)
+                try:
+                    conn.request(method, path, headers={**headers, **override})
+                    response = conn.getresponse()
+                    return response.status, response.read()
+                finally:
+                    conn.close()
+
+        for method in ("GET", "POST"):
+            for peer in ("10.0.9.2", "172.17.0.1", "192.168.1.1", "203.0.113.1"):
+                self.assertEqual(request(method, peer)[0], 403)
+            for header in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via"):
+                self.assertEqual(request(method, **{header: "100.72.0.1"})[0], 403)
+            self.assertEqual(request(method, Host="public.example")[0], 403)
+        self.assertEqual(request("POST", Origin=ORIGIN)[0], 403)
+        self.assertEqual(request("POST", Origin="null")[0], 403)
+        status, body = request("GET")
+        self.assertEqual(status, 200)
+        self.assertIn(b"Autorizar en este navegador", body)
+        status, body = request("POST")
+        self.assertEqual(status, 200)
+        self.assertEqual(request("POST")[0], 410)
+        token = body.decode().split(f'href="{ORIGIN}/passkey#', 1)[1].split('"', 1)[0]
+        options = self.app.browser(dict(token=token, action="options"))
+        self.app.browser(dict(action="finish", token=token, credential=self.device.registration(options)))
+        self.assertEqual(len(self.call("state")["security"]["keys"]), 1)
 
     def test_uv_origin_rp_challenge_signature_and_credential_required(self):
         self.enroll()

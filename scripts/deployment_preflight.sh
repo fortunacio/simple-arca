@@ -83,6 +83,13 @@ for label, data in (("producción", production), ("winston", winston)):
         errors.append(f"{label}: la Mini App debe usar sólo el proxy de Coolify")
     if "MINIAPP_URL" in data["services"]["portal-worker"].get("environment", {}):
         errors.append(f"{label}: no publicar el portal de clave fiscal")
+    worker = data["services"]["portal-worker"]
+    env = worker["environment"]
+    if env.get("ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY") != ("true" if label == "winston" else "false"):
+        errors.append(f"{label}: revisar la confianza en el gateway del portal")
+    published = [(p["host_ip"], str(p["published"])) for p in worker["ports"] if p["target"] == 8090]
+    if published != [(env.get("TAILSCALE_BIND_IP"), env.get("ARCA_ENROLLMENT_HOST_PORT"))]:
+        errors.append(f"{label}: el mapeo privado del portal no coincide con el entorno del worker")
 if winston["services"]["bot"]["environment"].get("MINIAPP_URL") != "https://arca.fortu.beer":
     errors.append("winston: revisar el origen HTTPS de la Mini App")
 for name in ("bot", "portal-worker"):
@@ -232,5 +239,16 @@ finally:
 PY
 docker compose --env-file /dev/null -f compose.yaml run --rm --no-deps portal-worker \
     python -c "from pathlib import Path; p=Path('/portal-state/.write-test'); p.write_text('ok'); p.unlink()"
+
+docker compose --env-file config.coolify-winston.env.example -f compose.yaml run -T --rm --no-deps \
+    -e SESSION_ENCRYPTION_KEY= portal-worker python - <<'PY'
+import os
+from contador_ai.enrollment import ArcaEnrollmentServer
+
+with ArcaEnrollmentServer(("127.0.0.1", 0), None, None,
+                          enrollment_url=os.environ["ARCA_ENROLLMENT_BASE_URL"]) as server:
+    assert server.portal_gateway is not None, "el worker no detectó el gateway del bridge"
+    print("Detección del gateway privado con el UID final en Docker: OK")
+PY
 
 echo "Escritura con el UID final en tax_data y portal_state: OK"

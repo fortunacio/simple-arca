@@ -25,6 +25,8 @@ quedan en el tailnet. La clave fiscal se envía directamente a `portal-worker`.
    `TAILSCALE_BIND_IP=100.75.19.73`, `ARCA_ENROLLMENT_HOST_PORT=8091` y
    `ARCA_ENROLLMENT_BASE_URL=http://winston.mandrill-piano.ts.net:8091`.
    El mismo origen privado debe llegar a los dos contenedores.
+   En Winston, verificar el mapeo privado indicado abajo y agregar
+   `ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY=true` en runtime antes del redeploy.
 3. En **Domains → Add domain**, elegir **Service** `bot`, **Protocol** `https`,
    **Domain** `arca.fortu.beer`, **Port** `8080` y **Path** vacío. Si se usa un
    solo campo, ingresar `https://arca.fortu.beer:8080`.
@@ -84,9 +86,8 @@ TCP 8091 en las ACL de Tailscale a los dispositivos o usuarios de confianza.
    donde se va a registrar. El enlace dura cinco minutos.
 2. Comprobar que el ID parcial coincida y tocar **Autorizar en este navegador**.
    El portal entrega un permiso de un solo uso válido por tres minutos. No copiar
-   ni reenviar los enlaces. Si devuelve 403, comprobar la IP de origen de la
-   conexión y el host. El worker exige una IP real de `100.64.0.0/10` y rechaza
-   proxies. Evitar NAT que oculte la IP del cliente.
+   ni reenviar los enlaces. Si devuelve 403, revisar el acceso privado del worker
+   con la prueba de abajo. Generar un enlace nuevo si pasaron cinco minutos.
 3. Seguir a **Continuar con el registro**. En `https://arca.fortu.beer/passkey`,
    tocar **Crear passkey** y luego **Verificar y activar** con la misma clave.
    Usar un navegador con WebAuthn, por ejemplo Safari en el iPhone. El sistema
@@ -107,6 +108,40 @@ y volver a la Mini App antes del vencimiento. Se admite una autorización pendie
 por chat. Iniciar otra invalida la anterior. Sin passkeys siguen disponibles las
 consultas y la preparación de borradores. No se emite desde el navegador externo.
 La única excepción para reemplazar claves perdidas es la recuperación privada.
+
+### Validar el acceso privado detrás de Docker
+
+Por defecto, `/passkeys/` exige una conexión desde `100.64.0.0/10`. En Winston
+comprobé que el tráfico de Tailscale llega al worker con la IP del gateway del
+bridge. Con `ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY=true`, al iniciar, el worker
+también admite esa IP exacta si detecta un único gateway privado y la configuración
+del puerto publicado coincide con el origen privado. Mantiene la verificación de
+`Host`, el `Origin` del POST, el rechazo de headers de proxy y el permiso de un solo uso.
+
+El gateway no identifica al dispositivo. Con esta opción se confía en el host y
+en su control de acceso. Verificar que Docker publique el portal únicamente en
+`100.75.19.73:8091`, que sólo se pueda entrar por Tailscale y que ningún proxy,
+túnel o ruta de otra red permita llegar al portal. [Docker advierte sobre el
+acceso desde otras interfaces si el host reenvía tráfico](https://docs.docker.com/engine/network/port-publishing/#gateway-modes).
+Si no se puede garantizar el aislamiento, dejar la opción en `false` y hacer redeploy.
+
+Antes de habilitarla, abrir `http://100.75.19.73:8091/health` desde el teléfono.
+Debe responder `ok` con Tailscale y dejar de responder al desconectarlo. Probar
+desde la LAN de Winston además de los datos móviles. Usar la IP para que un fallo
+de DNS no se confunda con una restricción de red. Si responde sin Tailscale,
+revisar el firewall del host antes de continuar.
+
+Después del deploy, buscar `Alta de passkeys por Tailscale y gateway de Docker`
+en el log de `portal-worker`. Desde un cliente con Tailscale, probar con un token ficticio.
+
+```sh
+curl --noproxy '*' --max-time 8 -sS -o /dev/null -w '%{http_code}\n' \
+  http://winston.mandrill-piano.ts.net:8091/passkeys/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+```
+
+Se espera `410` porque pasó el control de red y el token no existe. Un `403`
+indica que falló el control de acceso antes de consultar el token. Desde fuera
+de Tailscale el portal debe ser inaccesible. No usar un enlace real en la consola.
 
 Conservar el mismo hostname. Un cambio de RP ID requiere registrar nuevas claves.
 Una passkey sincronizada puede estar en más de un dispositivo. Eliminarla en
@@ -224,6 +259,7 @@ de Telegram.
 | `CCMA_NOVNC_HOST_PORT` | `6080` |
 | `ARCA_ENROLLMENT_BASE_URL` | `http://winston.mandrill-piano.ts.net:8091` |
 | `ARCA_ENROLLMENT_ALLOW_TAILSCALE_HTTP` | `true` |
+| `ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY` | `true` en el portal privado de Winston |
 
 La aplicación rechaza HTTP si la URL no es localhost, una IP del rango de Tailscale o
 un nombre terminado en `.ts.net`. La bandera no habilita HTTP arbitrario.
@@ -348,8 +384,7 @@ La URL que entrega la Mini App contiene un token aleatorio de un solo uso.
 El CUIT y la clave fiscal se envían desde el navegador directamente al worker a través
 del tailnet.
 
-Antes de abrir el enlace desde el iPhone, confirmar que la aplicación Tailscale esté
-conectada. Durante la inspección del 06/08/2026 ese dispositivo figuraba desconectado.
+Antes de abrir el enlace desde el iPhone, confirmar que Tailscale esté conectado.
 
 ## Guía rápida de variables
 

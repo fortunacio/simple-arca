@@ -4,11 +4,14 @@ import hashlib
 import html
 import ipaddress
 import logging
+import os
 import re
+import sys
 import threading
 import urllib.parse
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from .ccma import CcmaCredentialsRejected, CcmaError, CcmaSessionRequired
@@ -23,6 +26,9 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 TOKEN_PATTERN = re.compile(r"^/arca/setup/([A-Za-z0-9_-]{32,128})$")
 KEY_PATH = re.compile(r"^/passkeys/([A-Za-z0-9_-]{43})$")
+RFC1918 = tuple(
+    ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+)
 PASSWORD_TOGGLE_JS = """const password = document.querySelector('#password');
 const toggle = document.querySelector('#toggle-password');
 const form = document.querySelector('#arca-form');
@@ -53,6 +59,34 @@ def token_hash(token: str) -> str:
 
 def _mask_cuit(cuit: str) -> str:
     return f"{cuit[:2]}-••••••••-{cuit[-1:]}"
+
+
+def _portal_gateway(origin: str) -> ipaddress.IPv4Address | None:
+    """Sólo para el mapeo privado de Compose cuando el host hace SNAT."""
+    if os.environ.get("ARCA_ENROLLMENT_TRUST_DOCKER_GATEWAY", "").strip().lower() != "true":
+        return None
+    try:
+        url = urllib.parse.urlsplit(origin)
+        bind = ipaddress.IPv4Address(os.environ.get("TAILSCALE_BIND_IP", ""))
+        if (bind not in TAILNET or url.scheme != "http" or not url.hostname
+                or not (url.hostname.endswith(".ts.net") or url.hostname == str(bind))
+                or not url.port or str(url.port) != os.environ.get("ARCA_ENROLLMENT_HOST_PORT")
+                or not Path("/.dockerenv").is_file()):
+            return None
+
+        # El bridge puede cambiar al recrear el stack. Aceptar sólo una ruta
+        # por defecto activa con gateway, nunca la subred ni una IP del pedido.
+        routes = Path("/proc/net/route").read_text(encoding="ascii").splitlines()[1:]
+        rows = (line.split() for line in routes if line.strip())
+        (route,) = [r for r in rows if r[1] == r[7] == "00000000"]
+        if len(route[2]) != 8 or (int(route[3], 16) & 3) != 3:  # RTF_UP | RTF_GATEWAY
+            return None
+        gateway = ipaddress.IPv4Address(int.from_bytes(bytes.fromhex(route[2]), sys.byteorder))
+        if any(gateway in network for network in RFC1918):
+            return gateway
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 def _page(title: str, content: str) -> bytes:
@@ -89,6 +123,12 @@ class ArcaEnrollmentServer(ThreadingHTTPServer):
         self.connector = connector
         self.on_verified = on_verified
         self.private_origin = private_origin(enrollment_url)
+        self.portal_gateway = _portal_gateway(self.private_origin)
+        if self.private_origin:
+            LOGGER.info(
+                "Alta de passkeys por %s",
+                "Tailscale y gateway de Docker" if self.portal_gateway else "IP directa de Tailscale",
+            )
         super().__init__(address, ArcaEnrollmentHandler)
 
     def start(self) -> threading.Thread:
@@ -153,12 +193,21 @@ class ArcaEnrollmentHandler(BaseHTTPRequestHandler):
 
     def _passkey(self, token, *, approve=False):
         origin = self.server.private_origin
-        # No confiar en encabezados del proxy. Exigir la IP real del dispositivo.
-        if (not origin or ipaddress.ip_address(self.client_address[0]) not in TAILNET
+        peer = ipaddress.ip_address(self.client_address[0])
+        if peer not in TAILNET and peer != self.server.portal_gateway:
+            return self._send(403, _page("Acceso privado", (
+                "<p>No pude validar la conexión al portal privado. Si ya estás conectado "
+                "a Tailscale, hay que revisar la configuración del servidor.</p>"
+            )))
+        if (not origin
                 or self.headers.get_all("Host") != [urllib.parse.urlsplit(origin).netloc]
-                or any(k in self.headers for k in ("Forwarded", "X-Forwarded-For", "X-Real-IP"))
+                or any(k in self.headers for k in ("Forwarded", "X-Real-IP", "Via", "CF-Connecting-IP"))
+                or any(k.lower().startswith("x-forwarded-") for k in self.headers)
                 or (approve and self.headers.get_all("Origin") != [origin])):
-            return self._send(403, _page("Acceso privado", "<p>Conectate a Tailscale.</p>"))
+            return self._send(403, _page("Acceso privado", (
+                "<p>No pude validar el origen de la solicitud. Abrí el enlace original "
+                "desde Cuenta → Seguridad en la Mini App.</p>"
+            )))
         try:
             result = request_private(self.server.db, token, approve=approve)
         except PermissionError:
